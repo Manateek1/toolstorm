@@ -1,4 +1,4 @@
-name: Publish scripted preview
+name: Publish Toolstorm
 
 on:
   push:
@@ -30,9 +30,9 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Run recovery checks
+      - name: Test recovery and capture
         run: npm test
-      - name: Build static preview
+      - name: Build the inbox and scripted replay UI
         run: npm run build
         env:
           VITE_BASE_PATH: /toolstorm/

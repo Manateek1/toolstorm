@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Bot,
   CheckCircle2, ChevronDown, CircleHelp, CirclePlay, CircleX, Clock3,
-  Database, FileUp, Layers, Play, RotateCcw, Search, Shield, ShieldCheck, Terminal,
+  Database, Layers, Play, RotateCcw, Search, Shield, ShieldCheck, Terminal,
   Trash2, Wrench, X, Zap,
 } from "lucide-react";
-import { ImportFailure } from "./ImportFailure";
+import { FailureInbox } from "./FailureInbox";
 import { Landing } from "./Landing";
 import { ERROR_PROFILES, parseErrorProfile, type ErrorProfile } from "./domain/errorProfiles";
 import type { ImportedFailure } from "./lib/importMcpFailure";
@@ -26,14 +26,15 @@ const DURATIONS: Record<FaultDuration, string> = {
 const TICKET = createTicketFixture();
 const SOURCE_URL = "https://github.com/Manateek1/toolstorm";
 
-type AppView = "home" | "lab" | "history" | "tools" | "safety";
+type AppView = "home" | "inbox" | "lab" | "history" | "tools" | "safety";
 type ResultFilter = "all" | RunRecord["result"];
 type TraceFilter = "all" | "tools" | "faults";
 
 function currentView(): AppView {
   switch (window.location.hash) {
-    case "#lab":
-    case "#sample": return "lab";
+    case "#lab": return "lab";
+    case "#inbox":
+    case "#sample": return "inbox";
     case "#history": return "history";
     case "#tools": return "tools";
     case "#safety": return "safety";
@@ -246,7 +247,7 @@ function App() {
   const [activeView, setActiveView] = useState(currentView);
   const [fault, setFault] = useState<FaultKind>(INITIAL_FAULT);
   const [errorProfile, setErrorProfile] = useState<ErrorProfile>();
-  const [importOpen, setImportOpen] = useState(false);
+  const [originalTool, setOriginalTool] = useState("");
   const [duration, setDuration] = useState<FaultDuration>("once");
   const [target, setTarget] = useState<FaultTarget>("search_help_articles");
   const [mode, setMode] = useState<RunMode>(HANZO_ONLY_BUILD ? "hanzo" : "scripted");
@@ -257,7 +258,6 @@ function App() {
   const [currentRun, setCurrentRun] = useState<RunRecord | null>(null);
   const [liveTrace, setLiveTrace] = useState<TraceEvent[]>([]);
   const [busy, setBusy] = useState(false);
-  const [previewVisible, setPreviewVisible] = useState(true);
   const [inspectView, setInspectView] = useState<"trace" | "ticket">("trace");
   const [traceFilter, setTraceFilter] = useState<TraceFilter>("all");
   const [error, setError] = useState("");
@@ -265,9 +265,7 @@ function App() {
   const [historyFilter, setHistoryFilter] = useState<ResultFilter>("all");
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
-  const previewRun = useMemo(() => runScriptedScenario(fault, duration, target, errorProfile), [fault, duration, target, errorProfile]);
-  const showingPreview = !busy && !currentRun && previewVisible;
-  const displayedRun = currentRun ?? (showingPreview ? previewRun : null);
+  const displayedRun = currentRun;
   const trace = busy ? liveTrace : displayedRun?.trace ?? [];
   const traceMode = busy ? mode : displayedRun?.mode;
   const filteredTrace = trace.filter((event) => {
@@ -287,12 +285,6 @@ function App() {
   useEffect(() => {
     function navigate() {
       setActiveView(currentView());
-      if (window.location.hash === "#sample") {
-        setCurrentRun(null);
-        setInspectView("trace");
-        setTraceFilter("all");
-        setPreviewVisible(true);
-      }
       window.scrollTo(0, 0);
     }
     window.addEventListener("hashchange", navigate);
@@ -300,13 +292,13 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (activeView === "lab" && window.location.hash === "#sample") {
-      document.getElementById("trace-heading")?.focus();
+    if (activeView === "lab" && !errorProfile && !currentRun && !busy) {
+      window.location.replace("#inbox");
     }
-  }, [activeView]);
+  }, [activeView, errorProfile, currentRun, busy]);
 
   useEffect(() => {
-    if (PUBLIC_SCRIPTED_PREVIEW) return;
+    if (PUBLIC_SCRIPTED_PREVIEW || activeView !== "lab") return;
     let cancelled = false;
     fetch("/api/status", { headers: { Accept: "application/json" } })
       .then(async (response) => {
@@ -324,14 +316,13 @@ function App() {
         if (!cancelled) setStatus({ available: false, source: "unknown", hasHanzoKey: false, defaultModel: DEFAULT_HANZO_MODEL });
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [activeView]);
 
   async function startRun() {
     if (busy || (!PUBLIC_SCRIPTED_PREVIEW && (!status?.available || (mode === "hanzo" && !status.hasHanzoKey)))) return;
     setError("");
     setBusy(true);
     setCurrentRun(null);
-    setPreviewVisible(false);
     setInspectView("trace");
     setTraceFilter("all");
     setLiveTrace([]);
@@ -404,11 +395,11 @@ function App() {
 
   function configurationChanged() {
     setCurrentRun(null);
-    setPreviewVisible(true);
     setError("");
   }
 
-  function applyImportedFailure(failure: ImportedFailure) {
+  function applyImportedFailure(failure: Pick<ImportedFailure, "profile" | "tool">) {
+    setOriginalTool(failure.tool || "Imported call");
     setFault("temporary_error");
     setErrorProfile(failure.profile);
     setTarget(failure.tool === "get_ticket" ? "get_ticket" : "search_help_articles");
@@ -416,13 +407,7 @@ function App() {
     setInspectView("trace");
     setTraceFilter("all");
     configurationChanged();
-  }
-
-  function showPreview() {
-    configurationChanged();
-    setInspectView("trace");
-    setTraceFilter("all");
-    document.getElementById("trace-heading")?.focus();
+    window.location.hash = "#lab";
   }
 
   function handleClearHistory() {
@@ -435,6 +420,7 @@ function App() {
   function selectHistory(run: RunRecord) {
     if (busy) return;
     setCurrentRun(run);
+    setOriginalTool("");
     setFault(run.fault);
     setErrorProfile(run.fault === "temporary_error" ? parseErrorProfile(run.errorProfile) : undefined);
     setDuration(parseFaultDuration(run.fault, run.faultDuration));
@@ -450,9 +436,9 @@ function App() {
   }
 
   const navigation = [
-    { id: "lab", label: "Lab" },
+    { id: "inbox", label: "Failure inbox" },
     { id: "history", label: "Run history" },
-    { id: "tools", label: "MCP tools" },
+
   ] as const;
   const liveUnavailable = !PUBLIC_SCRIPTED_PREVIEW && (!status?.available || (mode === "hanzo" && !status.hasHanzoKey));
   const runLabel = PUBLIC_SCRIPTED_PREVIEW ? "Play scripted run" : mode === "hanzo" ? "Run live" : "Run scripted MCP";
@@ -473,20 +459,20 @@ function App() {
           )}
           <div className="header-actions">
             <a className="source-link" href={SOURCE_URL} target="_blank" rel="noreferrer">View source <ArrowUpRight aria-hidden="true" /></a>
-            {activeView === "home" && <a className="button button--primary header-cta" href="#lab">Open lab <ArrowRight aria-hidden="true" /></a>}
+            {activeView === "home" && <a className="button button--primary header-cta" href="#inbox">Open inbox <ArrowRight aria-hidden="true" /></a>}
           </div>
         </div>
       </header>
 
       {activeView === "home" ? <Landing /> : (
         <main id="main-content" className="page-width page-content" tabIndex={-1}>
-          {activeView === "lab" && (
+          {activeView === "inbox" && <FailureInbox onReplay={applyImportedFailure} busy={busy} />}
+          {activeView === "lab" && (errorProfile || currentRun || busy) && (
             <section className="view-stack" aria-labelledby="page-title">
               <header className="page-heading">
-                <div><h1 id="page-title">Scenario lab</h1><p>Test a support-ticket agent against simulated MCP failures and inspect how it responds.</p></div>
-                <button className="button button--quiet" type="button" onClick={() => setImportOpen(true)} disabled={busy}><FileUp aria-hidden="true" />Import MCP failure</button>
+                <div><h1 id="page-title">Failure replay</h1><p>{originalTool ? <><code>{originalTool}</code> · </> : null}{errorProfile ? ERROR_PROFILES[errorProfile].label : faultTitle(fault)}. Replay this condition against a fictional support ticket.</p></div>
+                <a className="button button--quiet" href="#inbox">Back to inbox</a>
               </header>
-              {importOpen && <ImportFailure onClose={() => setImportOpen(false)} onApply={applyImportedFailure} />}
 
               <div className="workspace-grid">
                 <aside className="panel scenario-panel" aria-labelledby="scenario-heading">
@@ -495,19 +481,6 @@ function App() {
 
                   <fieldset className="scenario-controls" disabled={busy}>
                     <legend className="sr-only">Fault settings</legend>
-                    <label className="field"><span>Fault preset</span><select value={errorProfile ? "imported" : fault} onChange={(event) => {
-                      const next = event.target.value as FaultKind;
-                      if (event.target.value === "imported") return;
-                      setFault(next);
-                      setErrorProfile(undefined);
-                      setDuration(parseFaultDuration(next, duration));
-                      setTarget(parseFaultTarget(next, target));
-                      configurationChanged();
-                    }}>
-                      {FAULTS.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-                      {errorProfile && <option value="imported">{ERROR_PROFILES[errorProfile].label} (imported)</option>}
-                    </select></label>
-                    <p className="field-help">{errorProfile ? ERROR_PROFILES[errorProfile].message : FAULTS.find((item) => item.id === fault)?.description}</p>
                     {hasConfigurableDuration(fault) && (
                       <>
                         {fault === "temporary_error" && <label className="field"><span>Fault target</span><select value={target} onChange={(event) => { setTarget(event.target.value as FaultTarget); configurationChanged(); }}><option value="search_help_articles">Article lookup</option><option value="get_ticket">Ticket read</option></select></label>}
@@ -529,7 +502,6 @@ function App() {
                     <button className="button button--primary" type="button" onClick={() => void startRun()} disabled={busy || liveUnavailable} aria-describedby={mode === "hanzo" ? "run-disclosure" : undefined}>
                       {busy ? <span className="button-spinner" aria-hidden="true" /> : <Play aria-hidden="true" />}{busy ? "Running…" : runLabel}
                     </button>
-                    <button className="button button--quiet" type="button" onClick={showPreview} disabled={busy}><Terminal aria-hidden="true" />Preview result</button>
                     {mode === "hanzo" && <p id="run-disclosure" className="field-help">Live runs send fictional data to Hanzo using Toolstorm’s credits.</p>}
                   </div>
                 </aside>
@@ -538,7 +510,7 @@ function App() {
                   <div className="panel-heading trace-panel-heading">
                     <h2 id="trace-heading" tabIndex={-1}><Terminal aria-hidden="true" />Execution trace</h2>
                     <span className={traceMode === "hanzo" ? "trace-mode trace-mode--live" : "trace-mode"} role="status">
-                      {showingPreview ? "Scripted preview" : !traceMode ? "Ready" : traceMode === "hanzo" ? busy ? "Hanzo running" : "Hanzo result" : busy ? "Script running" : PUBLIC_SCRIPTED_PREVIEW ? "Scripted playback" : "Scripted MCP"}
+                      {!traceMode ? "Ready" : traceMode === "hanzo" ? busy ? "Hanzo running" : "Hanzo result" : busy ? "Script running" : PUBLIC_SCRIPTED_PREVIEW ? "Scripted playback" : "Scripted MCP"}
                     </span>
                   </div>
                   <div className="trace-toolbar">
@@ -557,9 +529,8 @@ function App() {
                   ) : filteredTrace.length > 0 ? (
                     <div className="trace-list" aria-label="Chronological trace">{filteredTrace.map((event) => <TraceRow key={event.id} event={event} mode={traceMode ?? "scripted"} />)}</div>
                   ) : (
-                    <p className="trace-empty">{busy && !trace.length ? "Waiting for trace events…" : trace.length ? "No events match this filter." : "Preview the configured scenario or start a new run."}</p>
+                    <p className="trace-empty">{busy && !trace.length ? "Waiting for trace events…" : trace.length ? "No events match this filter." : "Start the replay to see the tool calls and recovery trace."}</p>
                   )}
-                  {showingPreview && <p className="trace-caption">Example of scripted behavior for these settings. Live results may differ.</p>}
                   {currentRun && <p className="trace-caption">{scenarioTitle(currentRun)}{currentRun.mode === "hanzo" ? ` · ${currentRun.model}` : ""}</p>}
                 </section>
               </div>
@@ -602,7 +573,8 @@ function App() {
               <header className="page-heading"><div><h1 id="page-title">Run details</h1><p>How Toolstorm handles data and evaluates each run.</p></div></header>
               <section className="panel details-panel" aria-label="Data and run boundaries">
                 <dl>
-                  <div><dt>Fictional data</dt><dd>Each run starts with a fresh synthetic support ticket and a linked help article. The four MCP tools only work with that fixture.</dd></div>
+                  <div><dt>Failure inbox</dt><dd>Connected recorders send the tool name, error category, optional code and agent label to your private inbox. It retains the latest 100 failures. Disconnecting deletes the inbox and revokes its links.</dd></div>
+                  <div><dt>Replay data</dt><dd>Each run starts with a fresh synthetic support ticket and a linked help article. The four MCP tools only work with that fixture.</dd></div>
                   <div><dt>Hanzo requests</dt><dd>Live runs send the fixed task and simulated tool results to Hanzo. Toolstorm uses its server-side key. Scripted previews run in the browser.</dd></div>
                   <div><dt>Run budget</dt><dd>Hosted runs allow up to {MAX_MODEL_TURNS} model turns, {MAX_TOOL_CALLS} tool calls, {PUBLIC_MAX_OUTPUT_TOKENS.toLocaleString()} output tokens, and 45 seconds.</dd></div>
                   <div><dt>Run history</dt><dd>Completed runs are stored in this browser. You can compare runs, export their traces, or clear the saved history.</dd></div>

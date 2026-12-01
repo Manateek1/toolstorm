@@ -1,0 +1,16 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:01.950
+The connected inbox is listening.
+
+00:00:02.000 --> 00:00:05.150
+Pair the recorder with a local MCP server.
+
+00:00:05.200 --> 00:00:07.650
+The client asks search_documents for release notes.
+
+00:00:07.700 --> 00:00:10.650
+The server returns 429 Too Many Requests.
+
+00:00:10.700 --> 00:00:16.200
+The recorder sends the failure to the inbox automatically.
