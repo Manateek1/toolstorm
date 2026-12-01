@@ -6,18 +6,20 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const recorder = fileURLToPath(new URL("../public/toolstorm-capture.mjs", import.meta.url));
 const token = "A".repeat(43);
 type Metadata = { id: string; tool: string; profile: string; code?: string; agent?: string };
 
-async function collector(retry = false) {
+async function collector(retry = false, beforeCommit?: () => Promise<void>) {
   const events: Metadata[] = [];
   const paths: string[] = [];
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
+    await beforeCommit?.();
     events.push(JSON.parse(body));
     paths.push(request.url!);
     response.writeHead(retry && events.length === 1 ? 503 : 200).end();
@@ -117,6 +119,45 @@ test("a delivery retry reuses the event id", async (t) => {
   assert.deepEqual(inbox.events[0], inbox.events[1]);
 });
 
+test("a host can stop immediately after a failed result without losing its delivery", async (t) => {
+  const inbox = await collector(false, () => delay(150));
+  t.after(inbox.close);
+  const response = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: true, code: 429 } }) + "\n";
+  const fixture = `for await (const _ of process.stdin) {} process.stdout.write(${JSON.stringify(response)});`;
+  const proc = spawn(process.execPath, [recorder, "--", process.execPath, "--input-type=module", "-e", fixture], { env: { ...process.env, TOOLSTORM_URL: inbox.url } });
+  const closed = once(proc, "close");
+  const received = once(proc.stdout, "data");
+  proc.stdin.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_documents" } }) + "\n");
+  const [data] = await received;
+  proc.kill();
+  await closed;
+  assert.equal(data.toString(), response);
+  assert.equal(inbox.events.length, 1);
+  assert.equal(inbox.events[0].code, "429");
+});
+
+test("a stalled inbox releases the original tool error within the forwarding budget", async (t) => {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const inbox = await collector(false, () => blocked);
+  t.after(() => { release(); return inbox.close(); });
+  const response = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: true } }) + "\n";
+  const fixture = `for await (const _ of process.stdin) {} process.stdout.write(${JSON.stringify(response)});`;
+  const proc = spawn(process.execPath, [recorder, "--", process.execPath, "--input-type=module", "-e", fixture], { env: { ...process.env, TOOLSTORM_URL: inbox.url } });
+  const closed = once(proc, "close");
+  const received = once(proc.stdout, "data", { signal: AbortSignal.timeout(2800) });
+  proc.stdin.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_documents" } }) + "\n");
+  try {
+    const [data] = await received;
+    assert.equal(data.toString(), response);
+    assert.equal(inbox.events.length, 0);
+  } finally {
+    release();
+    await closed;
+  }
+  assert.equal(inbox.events.length, 1);
+});
+
 test("an oversized MCP result is forwarded intact and does not produce a false disconnect", async (t) => {
   const inbox = await collector();
   t.after(inbox.close);
@@ -147,7 +188,6 @@ test("one-command installation preserves settings, pairs once, and registers eac
   });
   const existing = { matcher: "Bash", hooks: [{ type: "command", command: "echo ready" }] };
   for (const [client, file, event] of [
-    ["codex", ".codex/hooks.json", "PostToolUse"],
     ["claude", ".claude/settings.json", "PostToolUseFailure"],
     ["cursor", ".cursor/hooks.json", "postToolUseFailure"],
   ]) {
@@ -155,7 +195,7 @@ test("one-command installation preserves settings, pairs once, and registers eac
     const original = { other: "keep", hooks: { [event]: [existing] } };
     await mkdir(join(home, "." + client), { recursive: true });
     await writeFile(configPath, JSON.stringify(original));
-    const input = client === "codex" ? `https://example.org/mcp/${token}\n` : "";
+    const input = client === "claude" ? `https://example.org/mcp/${token}\n` : "";
     const first = await run(["install", client], input, undefined, home);
     assert.equal(first.code, 0, first.stderr);
     assert.ok(!first.stderr.includes(token));
@@ -174,4 +214,11 @@ test("one-command installation preserves settings, pairs once, and registers eac
   }
   assert.deepEqual(await readFile(join(home, ".toolstorm", "toolstorm-capture.mjs")), await readFile(recorder));
   assert.equal(await readFile(join(home, ".toolstorm", "connection"), "utf8"), `https://example.org/mcp/${token}`);
+  const pair = await run(["pair"], `https://example.org/mcp/${token}\n`, undefined, home);
+  assert.equal(pair.code, 0, pair.stderr);
+  assert.ok(pair.stderr.includes("Recorder path:"));
+  assert.deepEqual(await readFile(join(home, ".toolstorm", "toolstorm-capture.mjs")), await readFile(recorder));
+  const legacy = await run(["install", "codex"], "", undefined, home);
+  assert.equal(legacy.code, 1);
+  assert.match(legacy.stderr, /wrap your local MCP server/);
 });

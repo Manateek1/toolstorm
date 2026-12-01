@@ -7,9 +7,12 @@ import { lstat, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { Transform } from "node:stream";
+import { finished } from "node:stream/promises";
 
 const MAX_LINE = 1024 * 1024;
 const MAX_PENDING = 2048;
+const MAX_FORWARD_WAIT_MS = 1500;
 const connectionFile = join(homedir(), ".toolstorm", "connection");
 const installedScript = join(dirname(connectionFile), "toolstorm-capture.mjs");
 const clients = ["codex", "claude", "cursor"];
@@ -58,7 +61,6 @@ async function savePair(url) {
 }
 
 function hookConfig(client) {
-  if (client === "codex") return join(process.env.CODEX_HOME || join(homedir(), ".codex"), "hooks.json");
   if (client === "claude") return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json");
   return join(homedir(), ".cursor", "hooks.json");
 }
@@ -76,7 +78,7 @@ function installHook(config, client) {
   const quoted = windows ? `"${script}"` : "'" + script.replaceAll("'", "'\\''") + "'";
   const command = `node ${quoted} hook ${client}`;
   const isCursor = client === "cursor";
-  const event = isCursor ? "postToolUseFailure" : client === "codex" ? "PostToolUse" : "PostToolUseFailure";
+  const event = isCursor ? "postToolUseFailure" : "PostToolUseFailure";
   const matcher = isCursor ? "MCP:.*" : "^mcp__";
   if (isCursor && "version" in config && config.version !== 1) {
     throw new SetupError("This Cursor hooks file uses an unsupported version. Its contents were preserved.");
@@ -199,7 +201,8 @@ function reporter(url, agent) {
 
   function drain() {
     while (active.size < 4 && queue.length && !shutdown.signal.aborted) {
-      const job = send(queue.shift()).finally(() => { active.delete(job); drain(); });
+      const { body, done } = queue.shift();
+      const job = send(body).finally(() => { done(); active.delete(job); drain(); });
       active.add(job);
     }
   }
@@ -207,13 +210,13 @@ function reporter(url, agent) {
     record(failure) {
       if (!url || !failure) return;
       if (queue.length >= 128) { deliveryWarning(); return; }
-      queue.push(JSON.stringify({ id: randomUUID(), ...failure, agent }));
-      drain();
+      const body = JSON.stringify({ id: randomUUID(), ...failure, agent });
+      return new Promise((done) => { queue.push({ body, done }); drain(); });
     },
     async close() {
       const deadline = setTimeout(() => {
         if (queue.length || active.size) deliveryWarning();
-        queue.length = 0;
+        for (const item of queue.splice(0)) item.done();
         shutdown.abort();
       }, 6000);
       try {
@@ -226,9 +229,10 @@ function reporter(url, agent) {
 }
 
 // Inspect a bounded copy beside the raw pipe. Oversized frames still reach the peer intact.
-function observeLines(stream, inspect, skipped) {
+function inspectLines(inspect, skipped) {
   let parts = [], length = 0, dropping = false;
-  stream.on("data", (chunk) => {
+  return (chunk) => {
+    const deliveries = [];
     for (let start = 0; start < chunk.length;) {
       const end = chunk.indexOf(10, start);
       const piece = chunk.subarray(start, end === -1 ? chunk.length : end);
@@ -242,13 +246,16 @@ function observeLines(stream, inspect, skipped) {
         try {
           const data = JSON.parse(Buffer.concat(parts, length).toString("utf8"));
           for (const message of Array.isArray(data) ? data : [data]) {
-            if (message?.jsonrpc === "2.0") inspect(message);
+            if (message?.jsonrpc !== "2.0") continue;
+            const delivery = inspect(message);
+            if (delivery) deliveries.push(delivery);
           }
         } catch { /* The transport owns malformed input. */ }
       }
       parts = []; length = 0; dropping = false; start = end + 1;
     }
-  });
+    return deliveries;
+  };
 }
 
 function launch(command, args, reports) {
@@ -266,24 +273,44 @@ function launch(command, args, reports) {
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, stop);
   process.stdout.once("error", stop);
   child.stdin.on("error", () => { /* A closed server can stop accepting input before it exits. */ });
-  observeLines(process.stdin, (msg) => {
+  process.stdin.on("data", inspectLines((msg) => {
     if (msg.method === "notifications/cancelled") pending.delete(msg.params?.requestId);
     if (msg.method !== "tools/call" || (typeof msg.id !== "number" && !(typeof msg.id === "string" && msg.id.length <= 256))) return;
     if (pending.size >= MAX_PENDING) pending.delete(pending.keys().next().value);
     pending.set(msg.id, toolName(msg.params?.name));
-  }, () => {});
-  observeLines(child.stdout, (msg) => {
+  }, () => {}));
+  const inspectResponse = inspectLines((msg) => {
     if (msg.method || !pending.has(msg.id) || (!("result" in msg) && !("error" in msg))) return;
     const tool = pending.get(msg.id);
     pending.delete(msg.id);
-    reports.record(fromResult(tool, msg.result, msg.error));
+    return reports.record(fromResult(tool, msg.result, msg.error));
   }, () => pending.clear());
+  const output = new Transform({
+    transform(chunk, _encoding, callback) {
+      const deliveries = inspectResponse(chunk);
+      if (!deliveries.length) { callback(null, chunk); return; }
+      // A short-lived agent may terminate the whole process tree immediately after
+      // receiving its last result. Let the inbox acknowledge that failure first.
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        clearTimeout(timer);
+        callback(null, chunk);
+      };
+      const timer = setTimeout(release, MAX_FORWARD_WAIT_MS);
+      Promise.allSettled(deliveries).then(release);
+    },
+  });
+  const forwarded = finished(output, { readable: false });
   process.stdin.pipe(child.stdin);
-  child.stdout.pipe(process.stdout, { end: false });
+  child.stdout.pipe(output).pipe(process.stdout, { end: false });
+  process.stdout.once("error", () => output.resume());
   child.once("error", () => warn("The configured MCP server could not be launched. Check its executable and arguments."));
   child.once("close", async (code, signal) => {
     process.stdin.unpipe(child.stdin);
     process.stdin.pause();
+    await forwarded;
     for (const tool of pending.values()) reports.record({ tool, profile: "connection" });
     await reports.close();
     process.exitCode = code ?? (signal ? 1 : 0);
@@ -323,10 +350,20 @@ async function hook(client, reports) {
 async function main() {
   const [mode, ...args] = process.argv.slice(2);
   const client = args[0];
-  if (mode === "pair") { await savePair(await promptUrl()); warn("Paired with your inbox."); return; }
+  if (mode === "pair") {
+    await savePair(await promptUrl());
+    await atomicWrite(installedScript, await readFile(new URL(import.meta.url)));
+    warn("Paired with your inbox. Recorder path: " + installedScript.replaceAll("\\", "/"));
+    return;
+  }
+  if (mode === "install" && client === "codex") {
+    warn("For Codex, run the pair command and wrap your local MCP server using the configuration in your inbox.");
+    process.exitCode = 1;
+    return;
+  }
   if (mode === "install" && clients.includes(client)) { await install(client); return; }
   if (!(mode === "--" && client) && !(mode === "hook" && clients.includes(client))) {
-    warn("Usage: node toolstorm-capture.mjs install codex|claude|cursor | pair | hook codex|claude|cursor | -- executable [arguments]");
+    warn("Usage: node toolstorm-capture.mjs pair | -- executable [arguments] | install claude|cursor | hook claude|cursor");
     process.exitCode = 1;
     return;
   }

@@ -1,41 +1,88 @@
-import { ArrowRight, Play } from "lucide-react";
+import { ArrowRight, Pause, Volume2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { chapters, durationLabel, transcript } from "./lib/walkthrough";
 
-const demo = `${import.meta.env.BASE_URL}demo/capture`;
+function demoFile(extension: "mp4" | "vtt" | "webp") {
+  return `${import.meta.env.BASE_URL}demo/capture.${extension}?v=guided`;
+}
+
+function timestamp(seconds: number) {
+  return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+}
 
 export function Landing() {
   const player = useRef<HTMLVideoElement>(null);
-  const [started, setStarted] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [chapter, setChapter] = useState(0);
+  const [playbackError, setPlaybackError] = useState(false);
+
+  function play(start?: number) {
+    const video = player.current;
+    if (!video) return;
+    setPlaybackError(false);
+    if (start !== undefined) video.currentTime = start;
+    else {
+      video.muted = false;
+      if (video.volume === 0) video.volume = 1;
+    }
+    void video.play().catch((error: DOMException) => {
+      if (error.name !== "AbortError") setPlaybackError(true);
+    });
+  }
 
   return (
     <main id="main-content" className="landing page-width" tabIndex={-1}>
       <header className="landing-intro">
-        <h1>An inbox for<br /><em>failed MCP calls.</em></h1>
-        <div className="landing-intro-copy">
-          <p>Connect Codex, Claude Code, Cursor or another MCP client. When a monitored tool call fails, Toolstorm records the tool name, error category and code in your inbox.</p>
-          <a className="button button--primary" href="#inbox">Connect an agent <ArrowRight aria-hidden="true" /></a>
+        <div>
+          <h1>MCP <em>failure inbox</em></h1>
+          <p>Capture failed tool calls from Codex, Claude Code or Cursor and inspect their error codes in one place.</p>
         </div>
+        <a className="button button--quiet" href="#inbox">Connect an agent <ArrowRight aria-hidden="true" /></a>
       </header>
 
-      <figure className="capture-film">
-        <figcaption><h2 id="film-title">Watch a rate limit arrive in Toolstorm</h2><span>Screen recording</span></figcaption>
-        <div className="capture-player">
-          <video ref={player} aria-labelledby="film-title" controls={started} playsInline preload="none"
-            poster={`${demo}.webp`} width="1280" height="720" onPlay={() => setStarted(true)}>
-            <source src={`${demo}.mp4`} type="video/mp4" />
-            <track kind="captions" src={`${demo}.vtt`} srcLang="en" label="English" default />
-            <a href={`${demo}.mp4`}>Download the walkthrough</a>
-          </video>
-          {!started && <button className="capture-play" type="button" aria-label="Play the failure capture walkthrough"
-            onClick={() => { setStarted(true); void player.current?.play().catch(() => setStarted(false)); }}>
-            <span><Play aria-hidden="true" fill="currentColor" />Play walkthrough</span>
-          </button>}
+      <section className="walkthrough" aria-labelledby="film-title">
+        <div className="walkthrough-layout">
+          <header className="walkthrough-heading">
+            <div><h2 id="film-title">Setup walkthrough</h2>{durationLabel && <span>{durationLabel}</span>}</div>
+            <button className="button button--primary walkthrough-play" onClick={() => playing ? player.current?.pause() : play()}>
+              {playing ? <Pause aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+              {playing ? "Pause walkthrough" : "Play with sound"}
+            </button>
+          </header>
+          <div className="walkthrough-screen">
+            <video ref={player} aria-label="Narrated video showing how to connect an agent and capture an MCP failure"
+              controls playsInline preload="metadata" width="1280" height="720" poster={demoFile("webp")}
+              onPlay={() => { setPlaying(true); setPlaybackError(false); }}
+              onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+              onError={() => setPlaybackError(true)}
+              onTimeUpdate={(event) => {
+                const current = event.currentTarget.currentTime;
+                const next = chapters.findIndex((item) => item.start > current);
+                setChapter(next < 0 ? chapters.length - 1 : Math.max(0, next - 1));
+              }}>
+              <source src={demoFile("mp4")} type="video/mp4" onError={() => setPlaybackError(true)} />
+              <track kind="captions" src={demoFile("vtt")} srcLang="en" label="English" default />
+              <a href={demoFile("mp4")}>Open the walkthrough video</a>
+            </video>
+            {playbackError && <p role="status" className="walkthrough-error">Playback couldn’t start. <a href={demoFile("mp4")}>Open the video directly</a> or read the transcript below.</p>}
+          </div>
+          <nav className="film-chapters" aria-label="Video chapters">
+            <h3>Chapters</h3>
+            <ol>
+              {chapters.map(({title, start}, i) => (
+                <li key={start}><button type="button" aria-current={chapter === i ? "step" : undefined}
+                  aria-label={`Play ${title} at ${timestamp(start)}`} onClick={() => play(start)}>
+                  <span className="chapter-time">{timestamp(start)}</span><span>{title}</span>
+                </button></li>
+              ))}
+            </ol>
+          </nav>
         </div>
         <details className="film-transcript">
-          <summary>Read the video transcript</summary>
-          <p>The inbox starts empty. Under Connect an agent, the Other option shows how to pair a local MCP server with the recorder. A client calls <code>search_documents</code>, and the server returns <code>429 Too Many Requests</code>. The recorder sends the failure to Toolstorm. The inbox displays the tool name, rate limit, code and time received. The search query and response body stay on the client.</p>
+          <summary>Read the transcript</summary>
+          {transcript.map((paragraph, i) => <p key={i}>{paragraph}</p>)}
         </details>
-      </figure>
+      </section>
     </main>
   );
 }
