@@ -1,16 +1,75 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:01.950
-The connected inbox is listening.
+00:00:00.025 --> 00:00:02.926 line:2% size:88% align:center
+Open the failure inbox and click Connect an agent.
 
-00:00:02.000 --> 00:00:05.150
-Pair the recorder with a local MCP server.
+00:00:02.926 --> 00:00:07.000 line:2% size:88% align:center
+I’ll use Codex to show how a failed tool call gets here.
 
-00:00:05.200 --> 00:00:07.650
-The client asks search_documents for release notes.
+00:00:07.536 --> 00:00:10.440 line:2% size:88% align:center
+Choose Codex from the agent menu.
 
-00:00:07.700 --> 00:00:10.650
-The server returns 429 Too Many Requests.
+00:00:10.440 --> 00:00:14.186 line:2% size:88% align:center
+Leave Automatic capture selected, then download the
+recorder.
 
-00:00:10.700 --> 00:00:16.200
-The recorder sends the failure to the inbox automatically.
+00:00:14.722 --> 00:00:20.522 line:2% size:88% align:center
+With Node.js twenty-two or newer installed, open a
+terminal in your Downloads folder.
+
+00:00:20.522 --> 00:00:24.497 line:2% size:88% align:center
+Copy the pairing command from Toolstorm and run it there.
+
+00:00:25.022 --> 00:00:29.884 line:2% size:88% align:center
+When the recorder asks for a private MCP URL, copy it from
+Toolstorm,
+
+00:00:29.884 --> 00:00:32.997 line:2% size:88% align:center
+paste it at the prompt, and press Enter.
+
+00:00:33.526 --> 00:00:35.497 line:2% size:88% align:center
+Open your Codex configuration file.
+
+00:00:35.497 --> 00:00:39.472 line:2% size:88% align:center
+Find the entry for the local server you want to monitor.
+
+00:00:39.472 --> 00:00:41.776 line:2% size:88% align:center
+This one runs a document search.
+
+00:00:42.307 --> 00:00:44.265 line:2% size:88% align:center
+Set the command to node.
+
+00:00:44.265 --> 00:00:48.877 line:2% size:88% align:center
+Start the argument list with the recorder’s full path,
+then two dashes.
+
+00:00:48.877 --> 00:00:52.493 line:2% size:88% align:center
+After that, keep the original command and all its
+arguments.
+
+00:00:52.493 --> 00:00:54.782 line:2% size:88% align:center
+Save the file and restart Codex.
+
+00:00:55.647 --> 00:00:57.840 line:2% size:88% align:center
+Let’s try a document search.
+
+00:00:57.840 --> 00:01:01.622 line:2% size:88% align:center
+For this demo, the search tool returns a rate-limit error.
+
+00:01:02.151 --> 00:01:04.881 line:2% size:88% align:center
+Back in Toolstorm, the failure appears automatically.
+
+00:01:04.881 --> 00:01:09.683 line:2% size:88% align:center
+The row shows the tool, the agent that called it, the
+error category,
+
+00:01:09.683 --> 00:01:11.376 line:2% size:88% align:center
+and when it arrived.
+
+00:01:11.913 --> 00:01:16.546 line:2% size:88% align:center
+Select Replay to see how the same error affects a
+fictional support ticket.
+
+00:01:16.546 --> 00:01:20.513 line:2% size:88% align:center
+You can return to the inbox while your recorder keeps
+listening.

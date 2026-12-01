@@ -2,14 +2,14 @@
 
 [![M8ven Score](https://m8ven.ai/badge/mcp/manateek1-toolstorm-1ua3v9)](https://m8ven.ai/mcp/manateek1-toolstorm-1ua3v9?s=readme)
 
-Toolstorm collects failed MCP tool calls from connected agents. Open your private inbox to see which tool failed, the error category, the reported code and the time it arrived. The homepage includes a short recording of a real MCP call returning a rate limit and appearing in the inbox.
+Toolstorm collects failed MCP tool calls from connected agents. Open your private inbox to see which tool failed, the error category, the reported code and the time it arrived. The narrated homepage walkthrough shows how to connect an agent, install the recorder and inspect a captured failure. Use the chapter controls to jump to a step, or follow along with the captions and transcript.
 
 **[Open Toolstorm](https://toolstorm.vercel.app)** · **[Open the failure inbox](https://toolstorm.vercel.app/#inbox)**
 
 ## Connect an agent
 
 1. Open **Failure inbox** and select **Connect an agent**. The browser saves the inbox credentials. Keep using this browser profile and site to read the same inbox.
-2. Choose **Automatic capture** for Codex, Claude Code or Cursor. Download the Node.js recorder, run the displayed installation command and pair it with your private connection URL. Restart the client and enable the hook. Any client that launches a stdio MCP server can use the wrapper around that server.
+2. Choose **Automatic capture** and download the Node.js recorder. For Codex, run `node toolstorm-capture.mjs pair`, paste the private URL and use the printed recorder path to wrap an existing local server in `~/.codex/config.toml`. Restart Codex to capture failures from that server. Other stdio clients can use the same wrapper. For Claude Code and Cursor, the displayed installer adds a native failure hook.
 3. For a hosted agent, choose **MCP URL** and add the URL as a Streamable HTTP server. The agent can call `report_failure` from its failure handler or instructions. For agents with HTTP access, **HTTP API** shows the event endpoint and payload fields.
 
 The recorder automatically forwards the failed tool name, category and available code. Raw input, outputs and error messages stay on the agent’s machine. The newest 100 failures survive browser closure. **Disconnect inbox** deletes them and revokes its reader and writer keys. Anyone with the private connection URL can submit failures to that inbox. [Recorder setup and limits](docs/capture.md) · [Ingestion API](worker/README.md)
