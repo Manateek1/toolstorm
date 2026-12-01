@@ -1,37 +1,41 @@
-import { ArrowRight, ScanLine, SlidersHorizontal, SquareTerminal } from "lucide-react";
-import radar from "./assets/storm-scan.webp";
+import { ArrowRight, Play } from "lucide-react";
+import { useRef, useState } from "react";
 
-const workflow = [
-  { title: "Configure a fault", copy: "Choose which read fails and how long it stays broken.", Icon: SlidersHorizontal },
-  { title: "Follow the trace", copy: "Inspect each MCP call, tool result, and retry in order.", Icon: SquareTerminal },
-  { title: "Inspect the outcome", copy: "See the final ticket state and compare it with the original.", Icon: ScanLine },
-];
+const demo = `${import.meta.env.BASE_URL}demo/capture`;
 
 export function Landing() {
+  const player = useRef<HTMLVideoElement>(null);
+  const [started, setStarted] = useState(false);
+
   return (
     <main id="main-content" className="landing page-width" tabIndex={-1}>
-      <section className="landing-hero hud-corners" aria-labelledby="landing-title">
-        <div className="hero-copy">
-          <h1 id="landing-title">Break the tool.<br />Watch the agent<br /><em>recover.</em></h1>
-          <p>Run a support-ticket agent against simulated MCP failures, then inspect every tool call and outcome.</p>
-          <div className="hero-actions">
-            <a className="button button--primary" href="#lab">Open the lab <ArrowRight aria-hidden="true" /></a>
-            <a className="sample-link" href="#sample">Explore a sample run <ArrowRight aria-hidden="true" /></a>
-          </div>
+      <header className="landing-intro">
+        <h1>An inbox for<br /><em>failed MCP calls.</em></h1>
+        <div className="landing-intro-copy">
+          <p>Connect Codex, Claude Code, Cursor or another MCP client. When a monitored tool call fails, Toolstorm records the tool name, error category and code in your inbox.</p>
+          <a className="button button--primary" href="#inbox">Connect an agent <ArrowRight aria-hidden="true" /></a>
         </div>
-        <div className="hero-instrument" aria-hidden="true">
-          <img src={radar} alt="" width="960" height="960" fetchPriority="high" />
-          <div className="instrument-ticks" />
+      </header>
+
+      <figure className="capture-film">
+        <figcaption><h2 id="film-title">Watch a rate limit arrive in Toolstorm</h2><span>Screen recording</span></figcaption>
+        <div className="capture-player">
+          <video ref={player} aria-labelledby="film-title" controls={started} playsInline preload="none"
+            poster={`${demo}.webp`} width="1280" height="720" onPlay={() => setStarted(true)}>
+            <source src={`${demo}.mp4`} type="video/mp4" />
+            <track kind="captions" src={`${demo}.vtt`} srcLang="en" label="English" default />
+            <a href={`${demo}.mp4`}>Download the walkthrough</a>
+          </video>
+          {!started && <button className="capture-play" type="button" aria-label="Play the failure capture walkthrough"
+            onClick={() => { setStarted(true); void player.current?.play().catch(() => setStarted(false)); }}>
+            <span><Play aria-hidden="true" fill="currentColor" />Play walkthrough</span>
+          </button>}
         </div>
-      </section>
-      <section className="landing-workflow hud-corners" aria-label="How Toolstorm works">
-        {workflow.map(({ title, copy, Icon }) => (
-          <article key={title}>
-            <Icon aria-hidden="true" />
-            <div><h2>{title}</h2><p>{copy}</p></div>
-          </article>
-        ))}
-      </section>
+        <details className="film-transcript">
+          <summary>Read the video transcript</summary>
+          <p>The inbox starts empty. Under Connect an agent, the Other option shows how to pair a local MCP server with the recorder. A client calls <code>search_documents</code>, and the server returns <code>429 Too Many Requests</code>. The recorder sends the failure to Toolstorm. The inbox displays the tool name, rate limit, code and time received. The search query and response body stay on the client.</p>
+        </details>
+      </figure>
     </main>
   );
 }

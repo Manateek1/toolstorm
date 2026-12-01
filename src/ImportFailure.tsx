@@ -3,12 +3,6 @@ import { ArrowRight, FileUp, X } from "lucide-react";
 import { ERROR_PROFILES } from "./domain/errorProfiles";
 import { MAX_FAILURE_IMPORT_BYTES, parseMcpFailureImport, type ImportedFailure } from "./lib/importMcpFailure";
 
-const EXAMPLE = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 7,
-  result: { isError: true, content: [{ type: "text", text: "429 Too many requests. Try again later." }] },
-}, null, 2);
-
 interface ImportFailureProps {
   onApply: (failure: ImportedFailure) => void;
   onClose: () => void;
@@ -84,7 +78,6 @@ export function ImportFailure({ onApply, onClose }: ImportFailureProps) {
         </label>
         <div className="failure-inspect">
           <button className="button button--quiet" type="button" onClick={() => inspect(source)} disabled={reading || !source.trim()}>{reading ? "Reading file…" : "Detect failures"}</button>
-          <button className="text-button" type="button" onClick={() => inspect(EXAMPLE)} disabled={reading}>Load example</button>
         </div>
         {error && <p className="failure-error" role="alert">{error}</p>}
 
@@ -105,7 +98,7 @@ export function ImportFailure({ onApply, onClose }: ImportFailureProps) {
             <button className="button button--primary" type="button" onClick={() => {
               onApply(failure);
               dialog.current?.close();
-            }}>Use in lab <ArrowRight aria-hidden="true" /></button>
+            }}>Replay failure <ArrowRight aria-hidden="true" /></button>
           </div>
         )}
       </div>
