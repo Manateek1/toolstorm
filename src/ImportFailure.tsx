@@ -77,7 +77,7 @@ export function ImportFailure({ onApply, onClose }: ImportFailureProps) {
           }} />
         </label>
         <div className="failure-inspect">
-          <button className="button button--quiet" type="button" onClick={() => inspect(source)} disabled={reading || !source.trim()}>{reading ? "Reading file…" : "Detect failures"}</button>
+          <button className="button button--quiet" type="button" onClick={() => inspect(source)} disabled={reading || !source.trim()}>{reading && <span className="button-spinner" aria-hidden="true" />}{reading ? "Reading file…" : "Detect failures"}</button>
         </div>
         {error && <p className="failure-error" role="alert">{error}</p>}
 
