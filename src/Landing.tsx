@@ -15,6 +15,13 @@ export function Landing() {
   const [playing, setPlaying] = useState(false);
   const [chapter, setChapter] = useState(0);
   const [playbackError, setPlaybackError] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+
+  function playbackFailed() {
+    setPlaybackError(true);
+    setBuffering(false);
+    setPlaying(false);
+  }
 
   function play(start?: number) {
     const video = player.current;
@@ -26,7 +33,7 @@ export function Landing() {
       if (video.volume === 0) video.volume = 1;
     }
     void video.play().catch((error: DOMException) => {
-      if (error.name !== "AbortError") setPlaybackError(true);
+      if (error.name !== "AbortError") playbackFailed();
     });
   }
 
@@ -50,20 +57,26 @@ export function Landing() {
             </button>
           </header>
           <div className="walkthrough-screen">
-            <video ref={player} aria-label="Narrated video showing how to connect an agent and capture an MCP failure"
-              controls playsInline preload="metadata" width="1280" height="720" poster={demoFile("webp")}
-              onPlay={() => { setPlaying(true); setPlaybackError(false); }}
-              onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
-              onError={() => setPlaybackError(true)}
-              onTimeUpdate={(event) => {
-                const current = event.currentTarget.currentTime;
-                const next = chapters.findIndex((item) => item.start > current);
-                setChapter(next < 0 ? chapters.length - 1 : Math.max(0, next - 1));
-              }}>
-              <source src={demoFile("mp4")} type="video/mp4" onError={() => setPlaybackError(true)} />
-              <track kind="captions" src={demoFile("vtt")} srcLang="en" label="English" default />
-              <a href={demoFile("mp4")}>Open the walkthrough video</a>
-            </video>
+            <div className="film-frame">
+              <video ref={player} aria-label="Narrated video showing how to connect an agent and capture an MCP failure"
+                controls playsInline preload="metadata" width="1280" height="720" poster={demoFile("webp")}
+                onPlay={() => { setPlaying(true); setBuffering(true); setPlaybackError(false); }}
+                onPlaying={() => setBuffering(false)}
+                onWaiting={(event) => { if (!event.currentTarget.paused) setBuffering(true); }}
+                onPause={() => { setPlaying(false); setBuffering(false); }}
+                onEnded={() => { setPlaying(false); setBuffering(false); }}
+                onError={playbackFailed}
+                onTimeUpdate={(event) => {
+                  const current = event.currentTarget.currentTime;
+                  const next = chapters.findIndex((item) => item.start > current);
+                  setChapter(next < 0 ? chapters.length - 1 : Math.max(0, next - 1));
+                }}>
+                <source src={demoFile("mp4")} type="video/mp4" onError={playbackFailed} />
+                <track kind="captions" src={demoFile("vtt")} srcLang="en" label="English" default />
+                <a href={demoFile("mp4")}>Open the walkthrough video</a>
+              </video>
+              <div className="film-status" role="status">{buffering && !playbackError && <span><i className="button-spinner" aria-hidden="true" />Loading video…</span>}</div>
+            </div>
             {playbackError && <p role="status" className="walkthrough-error">Playback couldn’t start. <a href={demoFile("mp4")}>Open the video directly</a> or read the transcript below.</p>}
           </div>
           <nav className="film-chapters" aria-label="Video chapters">

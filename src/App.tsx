@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Bot,
   CheckCircle2, ChevronDown, CircleHelp, CirclePlay, CircleX, Clock3,
@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { FailureInbox } from "./FailureInbox";
 import { Landing } from "./Landing";
+import { LoadingLines } from "./LoadingLines";
 import { ERROR_PROFILES, parseErrorProfile, type ErrorProfile } from "./domain/errorProfiles";
 import type { ImportedFailure } from "./lib/importMcpFailure";
 import { createTicketFixture, FAULTS, hasConfigurableDuration, parseFaultDuration, parseFaultTarget, TASK_TEXT } from "./domain/fixture";
@@ -245,6 +246,7 @@ function ResultTag({ result }: { result: RunRecord["result"] }) {
 
 function App() {
   const [activeView, setActiveView] = useState(currentView);
+  const previousView = useRef(activeView);
   const [fault, setFault] = useState<FaultKind>(INITIAL_FAULT);
   const [errorProfile, setErrorProfile] = useState<ErrorProfile>();
   const [originalTool, setOriginalTool] = useState("");
@@ -290,6 +292,12 @@ function App() {
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
   }, []);
+
+  useEffect(() => {
+    if (previousView.current === activeView) return;
+    previousView.current = activeView;
+    document.getElementById("main-content")?.focus({ preventScroll: true });
+  }, [activeView]);
 
   useEffect(() => {
     if (activeView === "lab" && !errorProfile && !currentRun && !busy) {
@@ -465,7 +473,7 @@ function App() {
       </header>
 
       {activeView === "home" ? <Landing /> : (
-        <main id="main-content" className="page-width page-content" tabIndex={-1}>
+        <main key={activeView} id="main-content" className="page-width page-content" tabIndex={-1}>
           {activeView === "inbox" && <FailureInbox onReplay={applyImportedFailure} busy={busy} />}
           {activeView === "lab" && (errorProfile || currentRun || busy) && (
             <section className="view-stack" aria-labelledby="page-title">
@@ -510,6 +518,7 @@ function App() {
                   <div className="panel-heading trace-panel-heading">
                     <h2 id="trace-heading" tabIndex={-1}><Terminal aria-hidden="true" />Execution trace</h2>
                     <span className={traceMode === "hanzo" ? "trace-mode trace-mode--live" : "trace-mode"} role="status">
+                      {busy && <i className="activity-dot" aria-hidden="true" />}
                       {!traceMode ? "Ready" : traceMode === "hanzo" ? busy ? "Hanzo running" : "Hanzo result" : busy ? "Script running" : PUBLIC_SCRIPTED_PREVIEW ? "Scripted playback" : "Scripted MCP"}
                     </span>
                   </div>
@@ -528,8 +537,10 @@ function App() {
                     </div>
                   ) : filteredTrace.length > 0 ? (
                     <div className="trace-list" aria-label="Chronological trace">{filteredTrace.map((event) => <TraceRow key={event.id} event={event} mode={traceMode ?? "scripted"} />)}</div>
+                  ) : busy && !trace.length ? (
+                    <div className="trace-empty trace-loading"><p role="status">Waiting for trace events…</p><LoadingLines /></div>
                   ) : (
-                    <p className="trace-empty">{busy && !trace.length ? "Waiting for trace events…" : trace.length ? "No events match this filter." : "Start the replay to see the tool calls and recovery trace."}</p>
+                    <p className="trace-empty">{trace.length ? "No events match this filter." : "Start the replay to see the tool calls and recovery trace."}</p>
                   )}
                   {currentRun && <p className="trace-caption">{scenarioTitle(currentRun)}{currentRun.mode === "hanzo" ? ` · ${currentRun.model}` : ""}</p>}
                 </section>
